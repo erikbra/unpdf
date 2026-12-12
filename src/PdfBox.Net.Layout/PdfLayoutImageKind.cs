@@ -30,5 +30,11 @@ public enum PdfLayoutImageKind
     /// Rasterized fallback for a compact artwork region that uses PDF compositing which cannot be represented
     /// faithfully by independent HTML SVG paths.
     /// </summary>
-    ComplexArtworkFallback
+    ComplexArtworkFallback,
+
+    /// <summary>
+    /// A compact page replay for opaque process overprint. The original graphics
+    /// and selectable text remain underneath this opaque visual overlay.
+    /// </summary>
+    ProcessOverprintFallback
 }

@@ -56,6 +56,14 @@ public sealed class PdfLayoutOptions
     public bool IncludeTransparencyGroupFallbacks { get; init; }
 
     /// <summary>
+    /// Enables compact overprint replays with a backend that retains CMYK process
+    /// inks and handles shared path, glyph and clipped image edges. Requires image
+    /// assets and full graphics extraction. If the backend cannot reproduce
+    /// process overprint, the original layout is retained. Disabled by default.
+    /// </summary>
+    public bool IncludeProcessOverprintFallbacks { get; init; }
+
+    /// <summary>
     /// Gets or sets whether annotation appearances should be exported as positioned image assets when
     /// a rendering backend is registered.
     /// </summary>

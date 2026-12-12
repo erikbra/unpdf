@@ -1419,6 +1419,157 @@ public class PdfHtmlConverterTest
         AssertFallbackMatchesFullPageCrop(layout, fallback, fullPage, scale);
     }
 
+    [Theory]
+    [InlineData("fill", true)]
+    [InlineData("clipped-image", true)]
+    [InlineData("glyph", true)]
+    [InlineData("normal-image", false)]
+    [InlineData("rgb-backdrop", false)]
+    [InlineData("crossing-text", false)]
+    [InlineData("crossing-photo", false)]
+    [InlineData("same-bounds", false)]
+    [InlineData("replacement", false)]
+    [InlineData("black-only", false)]
+    [InlineData("clipped-image-label", true)]
+    [InlineData("opaque-white", false)]
+    [InlineData("whole-page", false)]
+    [InlineData("translucent", false)]
+    [InlineData("op-off", false)]
+    [InlineData("mode-zero", false)]
+    [InlineData("disabled", false)]
+    public void Extract_ProcessOverprintFallback_PreservesOtherContent(string paint, bool expected)
+    {
+        using PDDocument document = new();
+        PDPage page = new(new PDRectangle(300, 300));
+        document.AddPage(page);
+        using (PDPageContentStream content = new(document, page))
+        {
+            if (paint == "rgb-backdrop") content.SetNonStrokingColor(0f, 1f, 1f);
+            else if (paint == "replacement") content.SetNonStrokingColor(1f, 0.5f, 0f, 0f);
+            else content.SetNonStrokingColor(1f, 0f, 0f, 0f);
+            if (paint == "same-bounds") content.AddRect(50, 50, 30, 30);
+            else content.AddRect(30, 30, 90, 90);
+            content.Fill();
+            content.SaveGraphicsState();
+            PDExtendedGraphicsState state = new();
+            state.SetNonStrokingOverprintControl(paint != "op-off");
+            state.SetOverprintMode(paint == "mode-zero" ? 0 : 1);
+            if (paint == "translucent") state.SetNonStrokingAlphaConstant(0.5f);
+            content.SetGraphicsStateParameters(state);
+            if (paint == "black-only") content.SetNonStrokingColor(0f, 0f, 0f, 1f);
+            else content.SetNonStrokingColor(0f, paint == "opaque-white" ? 0f : 1f, 0f, 0f);
+            if (paint is "clipped-image" or "clipped-image-label" or "normal-image")
+            {
+                if (paint != "normal-image")
+                {
+                    content.MoveTo(50, 50);
+                    content.LineTo(80, 50);
+                    content.LineTo(50, 80);
+                    content.Clip();
+                }
+                PDImageXObject image = CreateRawImage(document, 1, 1, 8, PDDeviceCMYK.Instance, [0, 255, 0, 0]);
+                if (paint == "clipped-image-label") content.DrawImage(image, 35, 35, 60, 60);
+                else content.DrawImage(image, 50, 50, 30, 30);
+            }
+            else if (paint == "glyph")
+            {
+                content.BeginText();
+                content.SetFont(new PDType1Font(PDType1Font.FontName.HELVETICA), 30);
+                content.NewLineAtOffset(50, 50);
+                content.ShowText("A");
+                content.EndText();
+            }
+            else
+            {
+                if (paint == "whole-page") content.AddRect(0, 0, 300, 300);
+                else content.AddRect(50, 50, 30, 30);
+                content.Fill();
+            }
+            content.RestoreGraphicsState();
+            content.SetStrokingColor(1f, 0f, 0f);
+            content.MoveTo(0, 55);
+            content.LineTo(290, 55);
+            content.Stroke();
+            content.BeginText();
+            content.SetFont(new PDType1Font(PDType1Font.FontName.HELVETICA), 10);
+            content.NewLineAtOffset(35, paint switch
+            {
+                "crossing-text" => 60, "clipped-image-label" => 84, _ => 150
+            });
+            content.ShowText("Independent");
+            content.EndText();
+            if (paint == "crossing-photo")
+            {
+                content.DrawImage(CreateRawImage(document, 1, 1, 8, PDDeviceRGB.Instance, [255, 0, 0]),
+                    70, 70, 30, 30);
+            }
+        }
+
+        PdfLayoutDocument layout = PdfLayoutExtractor.Extract(document, new PdfLayoutOptions
+        {
+            IncludeImageAssets = true,
+            IncludeProcessOverprintFallbacks = paint != "disabled"
+        });
+        PdfLayoutPage extracted = Assert.Single(layout.Pages);
+        PdfLayoutImage[] crops = extracted.Images
+            .Where(image => image.Kind == PdfLayoutImageKind.ProcessOverprintFallback).ToArray();
+        string html = PdfHtmlConverter.Convert(layout).Html;
+        if (!RendersProcessOverprint())
+        {
+            // An old backend would bake a magenta knockout into the page. The
+            // opt-in must be inert, including the original image placements.
+            Assert.Empty(crops);
+            PdfLayoutDocument original = PdfLayoutExtractor.Extract(document, new PdfLayoutOptions
+            {
+                IncludeImageAssets = true
+            });
+            Assert.Equal(PdfHtmlConverter.Convert(original).Html, html);
+            Assert.Equal(original.ImageAssets.Select(asset => asset.AssetId),
+                layout.ImageAssets.Select(asset => asset.AssetId));
+            Assert.DoesNotContain("process-overprint", html, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Equal(expected ? 1 : 0, crops.Length);
+        Assert.Contains("Independent", html, StringComparison.Ordinal);
+        Assert.Contains("stroke=\"#FF0000\"", html, StringComparison.OrdinalIgnoreCase);
+        if (!expected) return;
+
+        Assert.Contains("z-index:1000001;pointer-events:none", html, StringComparison.Ordinal);
+        Assert.True(crops[0].Bounds.Width < 50 && crops[0].Bounds.Height < 50);
+        using BufferedImage fullPage = new PDFRenderer(document).RenderImage(0, 2f, ImageType.RGB);
+        AssertFallbackMatchesFullPageCrop(layout, crops[0], fullPage, 2f);
+        if (paint == "fill") Assert.Equal(0x0000FF, fullPage.GetRgb(120, 480) & 0xffffff);
+    }
+
+    private static bool RendersProcessOverprint()
+    {
+        // Independent renderer control: adding yellow to cyan must produce green
+        // instead of yellow. A fractional inset also checks edge composition.
+        using PDDocument document = new();
+        PDPage page = new(new PDRectangle(30, 30));
+        document.AddPage(page);
+        using (PDPageContentStream content = new(document, page))
+        {
+            content.SetNonStrokingColor(1f, 0f, 1f, 0f);
+            content.AddRect(0, 0, 30, 30);
+            content.Fill();
+            content.SetNonStrokingColor(1f, 0f, 0f, 0f);
+            content.AddRect(7.25f, 3, 15, 24);
+            content.Fill();
+            PDExtendedGraphicsState state = new();
+            state.SetNonStrokingOverprintControl(true);
+            state.SetOverprintMode(1);
+            content.SetGraphicsStateParameters(state);
+            content.SetNonStrokingColor(0f, 0f, 1f, 0f);
+            content.AddRect(7.25f, 3, 15, 24);
+            content.Fill();
+        }
+        using BufferedImage image = new PDFRenderer(document).RenderImage(0, 1f, ImageType.RGB);
+        int center = image.GetRgb(15, 15) & 0xffffff;
+        Assert.True(center is 0x00FF00 or 0xFFFF00, $"Unexpected process control: {center:X6}");
+        return center == 0x00FF00 && (image.GetRgb(7, 15) & 0xffffff) == 0x00FF00;
+    }
+
     private static void AssertFallbackMatchesFullPageCrop(
         PdfLayoutDocument layout,
         PdfLayoutImage fallback,

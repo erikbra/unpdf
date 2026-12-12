@@ -3275,7 +3275,14 @@ public static class PdfHtmlConverter
             .Append(CssPoints(image.Bounds.Width * scale))
             .Append(";height:")
             .Append(CssPoints(image.Bounds.Height * scale));
-        if (stackingIndex is int imageStackingIndex)
+        if (image.Kind == PdfLayoutImageKind.ProcessOverprintFallback)
+        {
+            // A page replay already contains all paints in this region. Overlay it
+            // above positioned text but below links and controls, leaving selection
+            // and the portions of crossing paths outside the crop intact.
+            html.Append(";z-index:1000001;pointer-events:none");
+        }
+        else if (stackingIndex is int imageStackingIndex)
         {
             html.Append(";z-index:")
                 .Append(imageStackingIndex.ToString(CultureInfo.InvariantCulture));
@@ -10217,7 +10224,7 @@ public static class PdfHtmlConverter
     private static bool IsVisualFallbackImage(PdfLayoutImage image)
     {
         return image.Kind is PdfLayoutImageKind.TransparencyGroupFallback or
-            PdfLayoutImageKind.ComplexArtworkFallback;
+            PdfLayoutImageKind.ComplexArtworkFallback or PdfLayoutImageKind.ProcessOverprintFallback;
     }
 
     private static PdfLayoutRectangle VisibleImageBounds(PdfLayoutImage image)
