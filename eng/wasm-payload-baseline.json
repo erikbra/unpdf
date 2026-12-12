@@ -1,7 +1,7 @@
 {
   "assets": {
     "HarfBuzzSharp.wasm": {
-      "brotliBytes": 11154,
+      "brotliBytes": 11235,
       "rawBytes": 28949
     },
     "JBig2Decoder.NETStandard.wasm": {
@@ -69,11 +69,11 @@
       "rawBytes": 514837
     },
     "PdfBox.Net.Html.Wasm.wasm": {
-      "brotliBytes": 15896,
+      "brotliBytes": 15975,
       "rawBytes": 41237
     },
     "PdfBox.Net.Html.wasm": {
-      "brotliBytes": 177323,
+      "brotliBytes": 177444,
       "rawBytes": 795413
     },
     "PdfBox.Net.IO.wasm": {
@@ -81,8 +81,8 @@
       "rawBytes": 39189
     },
     "PdfBox.Net.Layout.wasm": {
-      "brotliBytes": 197042,
-      "rawBytes": 650005
+      "brotliBytes": 199778,
+      "rawBytes": 658197
     },
     "PdfBox.Net.SkiaSharp.wasm": {
       "brotliBytes": 41947,
@@ -93,7 +93,7 @@
       "rawBytes": 1830677
     },
     "SkiaSharp.wasm": {
-      "brotliBytes": 29908,
+      "brotliBytes": 29876,
       "rawBytes": 83221
     },
     "System.Collections.Concurrent.wasm": {
@@ -213,16 +213,16 @@
       "rawBytes": 60682
     },
     "dotnet.js": {
-      "brotliBytes": 14318,
+      "brotliBytes": 14300,
       "rawBytes": 53840
     },
     "dotnet.native.js": {
-      "brotliBytes": 43175,
-      "rawBytes": 219338
+      "brotliBytes": 43173,
+      "rawBytes": 219350
     },
     "dotnet.native.wasm": {
-      "brotliBytes": 2023018,
-      "rawBytes": 7039300
+      "brotliBytes": 2022670,
+      "rawBytes": 7039314
     },
     "dotnet.runtime.js": {
       "brotliBytes": 47864,
@@ -248,7 +248,7 @@
   },
   "schemaVersion": 1,
   "totals": {
-    "brotliBytes": 5322768,
-    "rawBytes": 18834828
+    "brotliBytes": 5325385,
+    "rawBytes": 18843046
   }
 }
