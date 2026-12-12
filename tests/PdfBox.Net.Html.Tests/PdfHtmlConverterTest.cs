@@ -1433,6 +1433,7 @@ public class PdfHtmlConverterTest
     [InlineData("clipped-image-label", true)]
     [InlineData("opaque-white", false)]
     [InlineData("whole-page", false)]
+    [InlineData("oversized-page", false)]
     [InlineData("translucent", false)]
     [InlineData("op-off", false)]
     [InlineData("mode-zero", false)]
@@ -1440,7 +1441,7 @@ public class PdfHtmlConverterTest
     public void Extract_ProcessOverprintFallback_PreservesOtherContent(string paint, bool expected)
     {
         using PDDocument document = new();
-        PDPage page = new(new PDRectangle(300, 300));
+        PDPage page = new(paint == "oversized-page" ? new PDRectangle(1500, 1500) : new PDRectangle(300, 300));
         document.AddPage(page);
         using (PDPageContentStream content = new(document, page))
         {

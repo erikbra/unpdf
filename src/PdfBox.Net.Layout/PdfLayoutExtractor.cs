@@ -802,6 +802,8 @@ public static class PdfLayoutExtractor
         private const float AnnotationAppearanceScale = 2f;
         private const float TransparencyGroupRasterScale = 3f;
         private const float ProcessOverprintRasterScale = 2f;
+        // Limit the temporary full-page 32-bit surface to 16 MiB.
+        private const int MaxProcessReplayPixels = 4 * 1024 * 1024;
         // Model one page-content replay as 10% of a full-page raster. Nearby regions are batched
         // only when the saved replay is likely to cost more than rendering the union's empty pixels.
         private const float TransparencyGroupRenderReplayCostRatio = 0.1f;
@@ -1596,7 +1598,13 @@ public static class PdfLayoutExtractor
                 "complex-artwork",
                 renderFullPage: false);
 
+            // Process masks share edge samples in page-device coordinates. A
+            // translated region replay can change the samples or lose earlier
+            // backdrop paints. Skip this optional export for oversized pages.
+            double pixelWidth = Math.Ceiling(_width * ProcessOverprintRasterScale);
+            double pixelHeight = Math.Ceiling(_height * ProcessOverprintRasterScale);
             if (_processOverprintBounds.Count == 0 ||
+                !(pixelWidth >= 1 && pixelHeight >= 1 && pixelWidth * pixelHeight <= MaxProcessReplayPixels) ||
                 !ProcessSupport.GetValue(RenderingBackend.Current,
                     static backend => new Lazy<bool>(() => SupportsProcessOverprint(backend))).Value)
             {
@@ -1613,7 +1621,7 @@ public static class PdfLayoutExtractor
                     region.Width / ProcessOverprintRasterScale, region.Height / ProcessOverprintRasterScale))
                 .ToArray();
             CollectVisualFallbacks(processBounds, PdfLayoutImageKind.ProcessOverprintFallback,
-                "process-overprint", rasterScale: ProcessOverprintRasterScale);
+                "process-overprint", renderFullPage: true, rasterScale: ProcessOverprintRasterScale);
         }
 
         private void CollectVisualFallbacks(
