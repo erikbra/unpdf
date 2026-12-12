@@ -777,6 +777,7 @@ public static class PdfLayoutExtractor
         private readonly PdfImageExportPolicy _imageExportPolicy;
         private readonly List<PdfTextGlyph> _glyphs = new();
         private readonly List<PdfLayoutRectangle> _ordinaryTextBounds = [];
+        private IReadOnlyList<PdfLayoutRectangle> _processGlyphBounds = [];
         private readonly HashSet<int> _processImageIndexes = [];
         private readonly List<PdfTextRun> _runs = new();
         private readonly List<PdfTextLine> _lines = new();
@@ -1549,6 +1550,7 @@ public static class PdfLayoutExtractor
             _paintOperations.AddRange(collector.PaintOperations);
             _diagnostics.AddRange(collector.Diagnostics);
             _processOverprintBounds.AddRange(collector.ProcessOverprintBounds);
+            _processGlyphBounds = collector.ProcessGlyphBounds;
             _processImageIndexes.UnionWith(collector.ProcessImageIndexes);
             _softMaskedTransparencyGroups.AddRange(collector.SoftMaskedTransparencyGroups);
 
@@ -1636,6 +1638,8 @@ public static class PdfLayoutExtractor
                 .Where(bounds => fallbackKind != PdfLayoutImageKind.ProcessOverprintFallback ||
                     (bounds.Width * bounds.Height <= _width * _height * 0.025f &&
                      !_ordinaryTextBounds.Any(text => IntersectionArea(text, bounds) > 0) &&
+                     !_processGlyphBounds.Any(glyph => IntersectionArea(glyph, bounds) > 0 &&
+                         !LayoutGraphicsCollector.ContainsBounds(bounds, glyph, 0f)) &&
                      !_images.Any(image => !_processImageIndexes.Contains(image.Index) &&
                          RectanglesTouch(image.Bounds, bounds, 0f)) &&
                      !_formControls.Any(control => RectanglesTouch(control.Bounds, bounds, 0f))))
@@ -2943,6 +2947,8 @@ public static class PdfLayoutExtractor
 
         public IReadOnlyList<PdfLayoutRectangle> ProcessOverprintBounds => _processOverprintBounds;
 
+        public List<PdfLayoutRectangle> ProcessGlyphBounds { get; } = [];
+
         public List<int> ProcessImageIndexes { get; } = [];
 
         public IReadOnlyList<SoftMaskedTransparencyGroup> SoftMaskedTransparencyGroups => _softMaskedTransparencyGroups;
@@ -3402,19 +3408,28 @@ public static class PdfLayoutExtractor
 
         protected override void ShowGlyph(Matrix textRenderingMatrix, PDFont font, int code, Vector displacement)
         {
-            RenderingMode renderingMode = GetGraphicsState().GetTextState().GetRenderingModeInstance();
+            PDGraphicsState state = GetGraphicsState();
+            RenderingMode renderingMode = state.GetTextState().GetRenderingModeInstance();
+            bool processOverprint = _allowProcessOverprint &&
+                IsProcessPaint(state, renderingMode.IsFill(), renderingMode.IsStroke());
             if ((renderingMode.IsFill() || renderingMode.IsStroke()) &&
-                (_vectorGroupContentBounds.Count > 0 || (_allowProcessOverprint &&
-                    (GetGraphicsState().IsNonStrokingOverprint() || GetGraphicsState().IsOverprint()))) &&
+                (_vectorGroupContentBounds.Count > 0 || processOverprint) &&
                 TryGetGlyphBounds(textRenderingMatrix, font, code, displacement) is PdfLayoutRectangle bounds)
             {
                 foreach (List<PdfLayoutRectangle> groupContentBounds in _vectorGroupContentBounds)
                 {
                     groupContentBounds.Add(bounds);
                 }
-                if (font is PDVectorFont && !renderingMode.IsClip())
+
+                if (processOverprint)
                 {
-                    CollectProcessPaint(bounds, GetGraphicsState(), renderingMode.IsFill(), renderingMode.IsStroke());
+                    // Even a K-only glyph that requests no replay must not be
+                    // split by another paint's crop. Use the replay geometry.
+                    ProcessGlyphBounds.Add(bounds);
+                    if (font is PDVectorFont && !renderingMode.IsClip())
+                    {
+                        CollectProcessPaint(bounds, state, renderingMode.IsFill(), renderingMode.IsStroke());
+                    }
                 }
             }
 
@@ -4431,7 +4446,7 @@ public static class PdfLayoutExtractor
                 first.Bottom > second.Y;
         }
 
-        private static bool ContainsBounds(
+        public static bool ContainsBounds(
             PdfLayoutRectangle outer,
             PdfLayoutRectangle inner,
             float tolerance) =>
