@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using PdfBox.Net.ContentStream;
@@ -34,6 +35,53 @@ namespace PdfBox.Net.Layout;
 /// </summary>
 public static class PdfLayoutExtractor
 {
+    // Rendering backends have no capability flag for process overprint. Older
+    // versions of the same backend accept OP/op but render ordinary knockout.
+    private static readonly ConditionalWeakTable<IRenderingBackend, Lazy<bool>> ProcessSupport = new();
+
+    private static bool SupportsProcessOverprint(IRenderingBackend backend)
+    {
+        try
+        {
+            if (!ReferenceEquals(backend, RenderingBackend.Current)) return false;
+            using PDDocument document = new();
+            PDPage page = new(new PDRectangle(12, 6));
+            document.AddPage(page);
+            using (PDPageContentStream content = new(document, page))
+            {
+                // The cyan inset and overprinting magenta must restore blue
+                // even at the partially covered left edge. The same magenta
+                // without overprint must replace the background completely.
+                content.SetNonStrokingColor(1f, 1f, 0f, 0f);
+                content.AddRect(0, 0, 12, 6);
+                content.Fill();
+                content.SetNonStrokingColor(0f, 1f, 0f, 0f);
+                content.AddRect(8, 0, 4, 6);
+                content.Fill();
+                content.SetNonStrokingColor(1f, 0f, 0f, 0f);
+                content.AddRect(2.5f, 0, 4, 6);
+                content.Fill();
+                PDExtendedGraphicsState state = new();
+                state.SetNonStrokingOverprintControl(true);
+                state.SetOverprintMode(1);
+                content.SetGraphicsStateParameters(state);
+                content.SetNonStrokingColor(0f, 1f, 0f, 0f);
+                content.AddRect(2.5f, 0, 4, 6);
+                content.Fill();
+            }
+            using BufferedImage image = new PDFRenderer(document).RenderImage(0, 1f, ImageType.RGB);
+            int blue = image.GetRgb(1, 3);
+            return ReferenceEquals(backend, RenderingBackend.Current) &&
+                blue != image.GetRgb(10, 3) && blue == image.GetRgb(4, 3) && blue == image.GetRgb(2, 3);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private readonly record struct TextPaint(bool Painted, bool ProcessOverprint);
+
     private readonly record struct MarkedContentCapture(int? MarkedContentId, bool IsArtifact);
 
     private static MarkedContentCapture CreateMarkedContentCapture(
@@ -177,7 +225,7 @@ public static class PdfLayoutExtractor
         private readonly List<PdfLayoutDiagnostic> _diagnostics;
         private readonly bool _resetExtractionState;
         private readonly Dictionary<TextPosition, PdfLayoutColor> _textColors = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<TextPosition, bool> _textPaintStates = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<TextPosition, TextPaint> _textPaintStates = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<TextPosition, int?> _textMarkedContentIds = new(ReferenceEqualityComparer.Instance);
         private readonly Stack<MarkedContentCapture> _markedContent = new();
         private readonly ImageAssetCollector _imageAssets;
@@ -316,7 +364,10 @@ public static class PdfLayoutExtractor
         protected override void ProcessTextPosition(TextPosition text)
         {
             RenderingMode renderingMode = GetGraphicsState().GetTextState().GetRenderingModeInstance();
-            _textPaintStates[text] = renderingMode.IsFill() || renderingMode.IsStroke();
+            _textPaintStates[text] = new TextPaint(
+                renderingMode.IsFill() || renderingMode.IsStroke(),
+                _options.IncludeProcessOverprintFallbacks && LayoutGraphicsCollector.IsProcessPaint(
+                    GetGraphicsState(), renderingMode.IsFill(), renderingMode.IsStroke()));
             _textColors[text] = ResolveGraphicsColor(
                 GetGraphicsState().GetNonStrokingColor(),
                 GetGraphicsState().GetNonStrokeAlphaConstant(),
@@ -725,6 +776,9 @@ public static class PdfLayoutExtractor
         private readonly int _rotation;
         private readonly PdfImageExportPolicy _imageExportPolicy;
         private readonly List<PdfTextGlyph> _glyphs = new();
+        private readonly List<PdfLayoutRectangle> _ordinaryTextBounds = [];
+        private IReadOnlyList<PdfLayoutRectangle> _processGlyphBounds = [];
+        private readonly HashSet<int> _processImageIndexes = [];
         private readonly List<PdfTextRun> _runs = new();
         private readonly List<PdfTextLine> _lines = new();
         private readonly List<PdfTextBlock> _blocks = new();
@@ -742,11 +796,15 @@ public static class PdfLayoutExtractor
         private readonly List<PdfLayoutRectangle> _transparencyGroupFallbackBounds = new();
         private readonly List<PdfLayoutRectangle> _softMaskedTransparencyGroupFallbackBounds = new();
         private readonly List<PdfLayoutRectangle> _complexArtworkFallbackBounds = new();
+        private readonly List<PdfLayoutRectangle> _processOverprintBounds = new();
         private readonly HashSet<PdfLayoutRectangle> _representedSoftMaskedTransparencyGroupBounds = [];
         private bool _transparencyGroupFallbacksCollected;
 
         private const float AnnotationAppearanceScale = 2f;
         private const float TransparencyGroupRasterScale = 3f;
+        private const float ProcessOverprintRasterScale = 2f;
+        // Limit the temporary full-page 32-bit surface to 16 MiB.
+        private const int MaxProcessReplayPixels = 4 * 1024 * 1024;
         // Model one page-content replay as 10% of a full-page raster. Nearby regions are batched
         // only when the saved replay is likely to cost more than rendering the union's empty pixels.
         private const float TransparencyGroupRenderReplayCostRatio = 0.1f;
@@ -801,7 +859,7 @@ public static class PdfLayoutExtractor
             IReadOnlyList<TextPosition> textPositions,
             PdfLayoutOptions options,
             IReadOnlyDictionary<TextPosition, PdfLayoutColor> textColors,
-            IReadOnlyDictionary<TextPosition, bool> textPaintStates,
+            IReadOnlyDictionary<TextPosition, TextPaint> textPaintStates,
             IReadOnlyDictionary<TextPosition, int?> textMarkedContentIds,
             EmbeddedFontAssetCollector fontAssets)
         {
@@ -817,6 +875,17 @@ public static class PdfLayoutExtractor
                 textPaintStates,
                 textMarkedContentIds,
                 fontAssets)));
+            if (_processOverprintBounds.Count > 0)
+            {
+                _ordinaryTextBounds.Clear();
+                for (int i = 0; i < _glyphs.Count; i++)
+                {
+                    if (_glyphs[i].IsPainted && !textPaintStates.GetValueOrDefault(textPositions[i]).ProcessOverprint)
+                    {
+                        _ordinaryTextBounds.Add(_glyphs[i].PageBounds);
+                    }
+                }
+            }
             _lines.AddRange(CreateLines(_glyphs, options));
             _runs.AddRange(_lines.SelectMany(line => line.Runs));
             _representedSoftMaskedTransparencyGroupBounds.Clear();
@@ -1456,6 +1525,9 @@ public static class PdfLayoutExtractor
                 options.IncludeImageAssets,
                 options.ImageExportPolicy,
                 options.IncludePaths,
+                options.IncludeProcessOverprintFallbacks && options.IncludeImageAssets &&
+                    options.IncludeImages && options.IncludePaths && options.IncludeText &&
+                    RenderingBackend.IsRegistered,
                 _imageAssets,
                 _colorManagementContext);
             try
@@ -1477,6 +1549,9 @@ public static class PdfLayoutExtractor
             _vectorGroups.AddRange(collector.VectorGroups);
             _paintOperations.AddRange(collector.PaintOperations);
             _diagnostics.AddRange(collector.Diagnostics);
+            _processOverprintBounds.AddRange(collector.ProcessOverprintBounds);
+            _processGlyphBounds = collector.ProcessGlyphBounds;
+            _processImageIndexes.UnionWith(collector.ProcessImageIndexes);
             _softMaskedTransparencyGroups.AddRange(collector.SoftMaskedTransparencyGroups);
 
             if (options.IncludeImageAssets && options.IncludeTransparencyGroupFallbacks)
@@ -1524,25 +1599,63 @@ public static class PdfLayoutExtractor
                 PdfLayoutImageKind.ComplexArtworkFallback,
                 "complex-artwork",
                 renderFullPage: false);
+
+            // Process masks share edge samples in page-device coordinates. A
+            // translated region replay can change the samples or lose earlier
+            // backdrop paints. Skip this optional export for oversized pages.
+            double pixelWidth = Math.Ceiling(_width * ProcessOverprintRasterScale);
+            double pixelHeight = Math.Ceiling(_height * ProcessOverprintRasterScale);
+            if (_processOverprintBounds.Count == 0 ||
+                !(pixelWidth >= 1 && pixelHeight >= 1 && pixelWidth * pixelHeight <= MaxProcessReplayPixels) ||
+                !ProcessSupport.GetValue(RenderingBackend.Current,
+                    static backend => new Lazy<bool>(() => SupportsProcessOverprint(backend))).Value)
+            {
+                return;
+            }
+
+            // Snap to the raster grid so fractional bounds do not stretch a crop
+            // back onto neighboring content. Never subsume a prior fallback.
+            PdfLayoutRectangle[] processBounds = _processOverprintBounds
+                .Select(ExpandComplexArtworkFallbackBounds)
+                .Select(bounds => GetScaledImageRegion(bounds, ProcessOverprintRasterScale))
+                .Select(region => new PdfLayoutRectangle(
+                    region.Left / ProcessOverprintRasterScale, region.Top / ProcessOverprintRasterScale,
+                    region.Width / ProcessOverprintRasterScale, region.Height / ProcessOverprintRasterScale))
+                .ToArray();
+            CollectVisualFallbacks(processBounds, PdfLayoutImageKind.ProcessOverprintFallback,
+                "process-overprint", renderFullPage: true, rasterScale: ProcessOverprintRasterScale);
         }
 
         private void CollectVisualFallbacks(
             IReadOnlyList<PdfLayoutRectangle> groupBounds,
             PdfLayoutImageKind fallbackKind,
             string sourceName,
-            bool renderFullPage = false)
+            bool renderFullPage = false,
+            float rasterScale = TransparencyGroupRasterScale)
         {
             PdfLayoutRectangle[] fallbackBounds = MergeTransparencyGroupBounds(groupBounds)
                 .Where(IsCompactTransparencyGroup)
+                .Where(bounds => fallbackKind != PdfLayoutImageKind.ProcessOverprintFallback ||
+                    (bounds.Width * bounds.Height <= _width * _height * 0.025f &&
+                     !_ordinaryTextBounds.Any(text => IntersectionArea(text, bounds) > 0) &&
+                     !_processGlyphBounds.Any(glyph => IntersectionArea(glyph, bounds) > 0 &&
+                         !LayoutGraphicsCollector.ContainsBounds(bounds, glyph, 0f)) &&
+                     !_images.Any(image => !_processImageIndexes.Contains(image.Index) &&
+                         RectanglesTouch(image.Bounds, bounds, 0f)) &&
+                     !_formControls.Any(control => RectanglesTouch(control.Bounds, bounds, 0f))))
                 .ToArray();
             if (fallbackBounds.Length == 0)
             {
                 return;
             }
 
-            bool isComplexArtwork = fallbackKind == PdfLayoutImageKind.ComplexArtworkFallback;
-            string diagnosticPrefix = isComplexArtwork ? "complex-artwork" : "transparency-group";
-            string fallbackDescription = isComplexArtwork ? "Complex-artwork" : "Transparency-group";
+            string diagnosticPrefix = sourceName;
+            string fallbackDescription = fallbackKind switch
+            {
+                PdfLayoutImageKind.ProcessOverprintFallback => "Process-overprint",
+                PdfLayoutImageKind.ComplexArtworkFallback => "Complex-artwork",
+                _ => "Transparency-group"
+            };
             if (!RenderingBackend.IsRegistered)
             {
                 HandleFallbackExportFailure(
@@ -1568,7 +1681,7 @@ public static class PdfLayoutExtractor
                 {
                     using BufferedImage pageImage = renderer.RenderImage(
                         _pageIndex,
-                        TransparencyGroupRasterScale,
+                        rasterScale,
                         ImageType.RGB);
                     PdfLayoutRectangle pageBounds = new(0, 0, _width, _height);
                     for (int fallbackIndex = 0; fallbackIndex < fallbackBounds.Length; fallbackIndex++)
@@ -1578,7 +1691,7 @@ public static class PdfLayoutExtractor
                             pageImage,
                             pageBounds,
                             bounds,
-                            TransparencyGroupRasterScale);
+                            rasterScale);
                         AddVisualFallback(image, bounds, fallbackIndex, fallbackKind, sourceName);
                     }
 
@@ -1590,7 +1703,7 @@ public static class PdfLayoutExtractor
                     using BufferedImage renderedRegion = RenderPageRegion(
                         renderer,
                         batch.Bounds,
-                        TransparencyGroupRasterScale);
+                        rasterScale);
                     if (batch.FallbackIndexes.Count == 1)
                     {
                         int fallbackIndex = batch.FallbackIndexes[0];
@@ -1610,7 +1723,7 @@ public static class PdfLayoutExtractor
                             renderedRegion,
                             batch.Bounds,
                             bounds,
-                            TransparencyGroupRasterScale);
+                            rasterScale);
                         AddVisualFallback(image, bounds, fallbackIndex, fallbackKind, sourceName);
                     }
                 }
@@ -2176,7 +2289,7 @@ public static class PdfLayoutExtractor
         private PdfTextGlyph CreateGlyph(
             TextPosition position,
             IReadOnlyDictionary<TextPosition, PdfLayoutColor> textColors,
-            IReadOnlyDictionary<TextPosition, bool> textPaintStates,
+            IReadOnlyDictionary<TextPosition, TextPaint> textPaintStates,
             IReadOnlyDictionary<TextPosition, int?> textMarkedContentIds,
             EmbeddedFontAssetCollector fontAssets)
         {
@@ -2207,7 +2320,7 @@ public static class PdfLayoutExtractor
                 PageBounds = pageBounds,
                 Outline = hasBrowserFontAsset ? null : TryCreateGlyphOutline(position, font),
                 UsesBrowserFontAsset = hasBrowserFontAsset,
-                IsPainted = textPaintStates.GetValueOrDefault(position, true),
+                IsPainted = textPaintStates.GetValueOrDefault(position, new TextPaint(true, false)).Painted,
                 MarkedContentId = textMarkedContentIds.GetValueOrDefault(position)
             };
         }
@@ -2766,10 +2879,13 @@ public static class PdfLayoutExtractor
         private readonly List<PdfLayoutRectangle> _isolatedDeviceCmykBlendGroupBounds = new();
         private readonly List<PdfLayoutRectangle> _softMaskedTransparencyGroupFallbackBounds = new();
         private readonly List<PdfLayoutRectangle> _complexArtworkFallbackBounds = new();
+        private readonly List<PdfLayoutRectangle> _processOverprintBounds = new();
         private readonly List<SoftMaskedTransparencyGroup> _softMaskedTransparencyGroups = new();
         private bool _reportedShapeAlphaPath;
         private bool _reportedPatternPath;
         private bool _reportedComplexShadingClip;
+        private readonly bool _allowProcessOverprint;
+        private int _transparencyDepth;
         private int _nextVectorGroupIndex;
         private readonly HashSet<int> _reportedUnsupportedShadingTypes = [];
         private bool _reportedRotatedPath;
@@ -2784,6 +2900,7 @@ public static class PdfLayoutExtractor
             bool includeImageAssets,
             PdfImageExportPolicy imageExportPolicy,
             bool includePaths,
+            bool allowProcessOverprint,
             ImageAssetCollector imageAssets,
             PDColorManagementContext? colorManagementContext)
             : base(page)
@@ -2795,6 +2912,12 @@ public static class PdfLayoutExtractor
             _includeImageAssets = includeImageAssets;
             _imageExportPolicy = imageExportPolicy;
             _includePaths = includePaths;
+            if (allowProcessOverprint && rotation == 0)
+            {
+                COSDictionary? group = (page.GetCOSObject() as COSDictionary)?.GetCOSDictionary(COSName.GetPDFName("Group"));
+                _allowProcessOverprint = group == null || (!group.GetBoolean(COSName.K, false) &&
+                    group.GetDictionaryObject(COSName.CS) is COSName name && name.GetName() == "DeviceCMYK");
+            }
             _imageAssets = imageAssets;
             _colorManagementContext = colorManagementContext;
         }
@@ -2821,6 +2944,12 @@ public static class PdfLayoutExtractor
 
         public IReadOnlyList<PdfLayoutRectangle> ComplexArtworkFallbackBounds =>
             _complexArtworkFallbackBounds;
+
+        public IReadOnlyList<PdfLayoutRectangle> ProcessOverprintBounds => _processOverprintBounds;
+
+        public List<PdfLayoutRectangle> ProcessGlyphBounds { get; } = [];
+
+        public List<int> ProcessImageIndexes { get; } = [];
 
         public IReadOnlyList<SoftMaskedTransparencyGroup> SoftMaskedTransparencyGroups => _softMaskedTransparencyGroups;
 
@@ -2910,12 +3039,14 @@ public static class PdfLayoutExtractor
                     graphicsState.GetCurrentClippingPaths().Count);
                 _activeVectorGroups.Push(group);
                 _vectorGroupContentBounds.Push([]);
+                if (isTransparencyGroup) _transparencyDepth++;
                 try
                 {
                     base.XObject(xobject);
                 }
                 finally
                 {
+                    if (isTransparencyGroup) _transparencyDepth--;
                     List<PdfLayoutRectangle> contentBounds = _vectorGroupContentBounds.Pop();
                     VectorGroupBuilder completedGroup = _activeVectorGroups.Pop();
                     if (contentBounds.Count > 0)
@@ -3277,14 +3408,28 @@ public static class PdfLayoutExtractor
 
         protected override void ShowGlyph(Matrix textRenderingMatrix, PDFont font, int code, Vector displacement)
         {
-            RenderingMode renderingMode = GetGraphicsState().GetTextState().GetRenderingModeInstance();
+            PDGraphicsState state = GetGraphicsState();
+            RenderingMode renderingMode = state.GetTextState().GetRenderingModeInstance();
+            bool processOverprint = _allowProcessOverprint &&
+                IsProcessPaint(state, renderingMode.IsFill(), renderingMode.IsStroke());
             if ((renderingMode.IsFill() || renderingMode.IsStroke()) &&
-                _vectorGroupContentBounds.Count > 0 &&
+                (_vectorGroupContentBounds.Count > 0 || processOverprint) &&
                 TryGetGlyphBounds(textRenderingMatrix, font, code, displacement) is PdfLayoutRectangle bounds)
             {
                 foreach (List<PdfLayoutRectangle> groupContentBounds in _vectorGroupContentBounds)
                 {
                     groupContentBounds.Add(bounds);
+                }
+
+                if (processOverprint)
+                {
+                    // Even a K-only glyph that requests no replay must not be
+                    // split by another paint's crop. Use the replay geometry.
+                    ProcessGlyphBounds.Add(bounds);
+                    if (font is PDVectorFont && !renderingMode.IsClip())
+                    {
+                        CollectProcessPaint(bounds, state, renderingMode.IsFill(), renderingMode.IsStroke());
+                    }
                 }
             }
 
@@ -3479,6 +3624,7 @@ public static class PdfLayoutExtractor
 
             int index = _paths.Count;
             PdfLayoutRectangle bounds = Bounds(commands);
+            CollectProcessPaint(bounds, graphicsState, includeFill, includeStroke);
             bool usesShapeAlpha = graphicsState.GetAlphaSource();
             bool suppressFill = includeFill && IsOverprintNoOp(graphicsState);
             PdfLayoutRectangle? clipBounds = DistinctPathClipBounds(graphicsState);
@@ -3700,6 +3846,86 @@ public static class PdfLayoutExtractor
                 MathF.Abs(first.Green - second.Green) <= tolerance &&
                 MathF.Abs(first.Blue - second.Blue) <= tolerance &&
                 MathF.Abs(first.Alpha - second.Alpha) <= tolerance;
+        }
+
+        private bool CanReplayProcessPaint(PDGraphicsState state) =>
+            _allowProcessOverprint && _transparencyDepth == 0 && !_reportedUnsupportedTextClipping &&
+            state.GetBlendMode() == BlendMode.NORMAL && state.GetSoftMask() is null &&
+            !state.GetAlphaSource();
+
+        private void CollectProcessPaint(PdfLayoutRectangle bounds, PDGraphicsState state, bool fill, bool stroke)
+        {
+            if (!CanReplayProcessPaint(state)) return;
+            if (fill && IsProcessPaint(state, true, false))
+            {
+                RequestProcessReplay(bounds, state.GetNonStrokingColor());
+            }
+            if (stroke && IsProcessPaint(state, false, true))
+            {
+                float pad = TransformWidth(state, state.GetLineWidth()) / 2;
+                RequestProcessReplay(new PdfLayoutRectangle(bounds.X - pad, bounds.Y - pad,
+                    bounds.Width + 2 * pad, bounds.Height + 2 * pad), state.GetStrokingColor());
+            }
+        }
+
+        public static bool IsProcessPaint(PDGraphicsState state, bool fill, bool stroke) =>
+            (fill && state.IsNonStrokingOverprint() && state.GetNonStrokeAlphaConstant() == 1f &&
+                WritesSomePlates(state.GetNonStrokingColor(), state.GetOverprintMode())) ||
+            (stroke && state.IsOverprint() && state.GetAlphaConstant() == 1f &&
+                WritesSomePlates(state.GetStrokingColor(), state.GetOverprintMode()));
+
+        private static bool WritesSomePlates(PDColor color, int mode)
+        {
+            if (color.GetColorSpace() is PDSeparation separation)
+            {
+                return separation.GetColorantName() is "Cyan" or "Magenta" or "Yellow" or "Black";
+            }
+            if (mode != 1 || color.GetColorSpace() is not PDDeviceCMYK) return false;
+            float[] ink = color.GetComponents();
+            return ink.Any(static component => component > 0) && ink.Any(static component => component == 0);
+        }
+
+        private bool RequestProcessReplay(PdfLayoutRectangle bounds, PDColor? paint)
+        {
+            // Restrict chromatic overlays to new process plates over existing ink.
+            // Replacement, pure K and spot-color artwork retain the vector export.
+            // A clipped sampled image instead writes all plates, including zeros.
+            if (bounds.Width <= 0 || bounds.Height <= 0) return false;
+            bool foundInk = false;
+            for (int index = _paths.Count - 1; index >= Math.Max(0, _paths.Count - 32); index--)
+            {
+                PdfLayoutPath prior = _paths[index];
+                if (!prior.IsFilled || !BoundsOverlap(prior.Bounds, bounds)) continue;
+                if (prior.UsesSoftMask || prior.UsesShapeAlpha ||
+                    prior.FillColor is not { ColorSpaceName: "DeviceCMYK", Alpha: 1f } ||
+                    _effectiveDeviceCmykFills[index] is not { Length: 4 } ink ||
+                    !ink.Any(static component => component > 0f)) return false;
+                if (!foundInk && paint != null && !AddsChromaticPlate(paint, ink)) return false;
+                foundInk = true;
+
+                // A matching inset alone cannot establish a backdrop for its
+                // antialiased edges. Require a surrounding CMYK fill as well.
+                // Bounds schedule the replay only; the renderer resolves masks,
+                // winding, actual coverage and paint order for the entire crop.
+                if (ContainsBounds(prior.Bounds, bounds, -0.01f))
+                {
+                    _processOverprintBounds.Add(bounds);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool AddsChromaticPlate(PDColor color, float[] backdrop)
+        {
+            float[] source = color.GetComponents();
+            if (color.GetColorSpace() is PDSeparation separation)
+            {
+                int plate = ProcessColorantIndex(separation.GetColorantName());
+                return plate is >= 0 and < 3 && source[0] > 0 && backdrop[plate] == 0;
+            }
+            return source.Take(3).Any(static value => value > 0) &&
+                !source.Where((value, plate) => value > 0 && backdrop[plate] > 0).Any();
         }
 
         private static bool IsOverprintNoOp(PDGraphicsState graphicsState)
@@ -4220,7 +4446,7 @@ public static class PdfLayoutExtractor
                 first.Bottom > second.Y;
         }
 
-        private static bool ContainsBounds(
+        public static bool ContainsBounds(
             PdfLayoutRectangle outer,
             PdfLayoutRectangle inner,
             float tolerance) =>
@@ -5190,6 +5416,24 @@ public static class PdfLayoutExtractor
             if (_includeImageAssets)
             {
                 assetId = ExportXObjectImageAsset(image, assetId, index, GetGraphicsState());
+            }
+
+            PDGraphicsState state = GetGraphicsState();
+            if (CanReplayProcessPaint(state) && state.IsNonStrokingOverprint() &&
+                state.GetNonStrokeAlphaConstant() == 1f &&
+                image.GetCOSObject() is { } dictionary && !dictionary.GetBoolean(COSName.IMAGE_MASK, false) &&
+                !dictionary.ContainsKey("Mask") &&
+                !dictionary.ContainsKey(COSName.SMASK) && dictionary.GetInt(COSName.SMASK_IN_DATA, 0) == 0 &&
+                clipPaths.Any(path => !IsAxisAlignedRectangleClip(path) &&
+                    ContainsBounds(bounds, path.Bounds, 0.01f)) &&
+                (image.GetColorSpace() is PDDeviceCMYK ||
+                 image.GetColorSpace() is PDIndexed indexed && indexed.GetBaseColorSpace() is PDDeviceCMYK))
+            {
+                // The image rectangle may extend across adjacent labels even
+                // though the clipped mark is a small inset wholly inside it.
+                PdfLayoutRectangle visible = clipPaths.Aggregate(bounds,
+                    static (region, clip) => Intersect(region, clip.Bounds));
+                if (RequestProcessReplay(visible, paint: null)) ProcessImageIndexes.Add(index);
             }
 
             PdfLayoutColor? overprintCompositeColor = ResolveUniformIndexedDeviceNOverprint(

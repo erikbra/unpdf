@@ -86,7 +86,8 @@ public static class UnpdfCommand
                 IncludeFontAssets = true,
                 IncludeImageAssets = true,
                 IncludeImages = true,
-                IncludeTransparencyGroupFallbacks = true
+                IncludeTransparencyGroupFallbacks = true,
+                IncludeProcessOverprintFallbacks = RenderingBackend.Current is SkiaRenderingBackend
             });
             html = PdfHtmlConverter.Convert(layout, new PdfHtmlOptions
             {

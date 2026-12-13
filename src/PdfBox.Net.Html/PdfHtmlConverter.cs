@@ -3275,7 +3275,14 @@ public static class PdfHtmlConverter
             .Append(CssPoints(image.Bounds.Width * scale))
             .Append(";height:")
             .Append(CssPoints(image.Bounds.Height * scale));
-        if (stackingIndex is int imageStackingIndex)
+        if (image.Kind == PdfLayoutImageKind.ProcessOverprintFallback)
+        {
+            // A page replay already contains all paints in this region. Overlay it
+            // above positioned text but below links and controls, leaving selection
+            // and the portions of crossing paths outside the crop intact.
+            html.Append(";z-index:1000001;pointer-events:none");
+        }
+        else if (stackingIndex is int imageStackingIndex)
         {
             html.Append(";z-index:")
                 .Append(imageStackingIndex.ToString(CultureInfo.InvariantCulture));
@@ -10217,7 +10224,7 @@ public static class PdfHtmlConverter
     private static bool IsVisualFallbackImage(PdfLayoutImage image)
     {
         return image.Kind is PdfLayoutImageKind.TransparencyGroupFallback or
-            PdfLayoutImageKind.ComplexArtworkFallback;
+            PdfLayoutImageKind.ComplexArtworkFallback or PdfLayoutImageKind.ProcessOverprintFallback;
     }
 
     private static PdfLayoutRectangle VisibleImageBounds(PdfLayoutImage image)
@@ -13404,11 +13411,13 @@ public static class PdfHtmlConverter
                 WriteFormulaVectorLayer(html, bounds, paths);
             }
 
-            PdfTextGlyph[] outlinedGlyphs = glyphs
-                .Where(static glyph => glyph.Outline is { Count: > 0 })
-                .ToArray();
+            // A CMEX outline can cover only part of a stacked expression. Keep
+            // the fitted pair and avoid painting the original glyph underneath.
             IReadOnlyDictionary<PdfTextGlyph, PdfLayoutRectangle> tallDelimiters =
                 FormulaTallDelimiterBounds(glyphs);
+            PdfTextGlyph[] outlinedGlyphs = glyphs
+                .Where(glyph => glyph.Outline is { Count: > 0 } && !tallDelimiters.ContainsKey(glyph))
+                .ToArray();
             if (outlinedGlyphs.Length > 0 || tallDelimiters.Count > 0)
             {
                 WriteFormulaGlyphOutlineLayer(html, bounds, outlinedGlyphs, tallDelimiters);
@@ -13879,11 +13888,11 @@ public static class PdfHtmlConverter
         HashSet<PdfTextGlyph> pairedCloses =
             new((IEqualityComparer<PdfTextGlyph>)ReferenceEqualityComparer.Instance);
         PdfTextGlyph[] closes = glyphs
-            .Where(static glyph => IsUnoutlinedComputerModernDelimiter(glyph, ")"))
+            .Where(static glyph => IsComputerModernDelimiter(glyph, ")"))
             .OrderBy(static glyph => glyph.Bounds.X)
             .ToArray();
         foreach (PdfTextGlyph open in glyphs
-            .Where(static glyph => IsUnoutlinedComputerModernDelimiter(glyph, "("))
+            .Where(static glyph => IsComputerModernDelimiter(glyph, "("))
             .OrderBy(static glyph => glyph.Bounds.X))
         {
             PdfTextGlyph? close = closes.FirstOrDefault(candidate =>
@@ -13930,10 +13939,9 @@ public static class PdfHtmlConverter
         return result;
     }
 
-    private static bool IsUnoutlinedComputerModernDelimiter(PdfTextGlyph glyph, string text)
+    private static bool IsComputerModernDelimiter(PdfTextGlyph glyph, string text)
     {
         return glyph.Text == text &&
-            glyph.Outline is not { Count: > 0 } &&
             NormalizeFontName(glyph.FontName).StartsWith("CMEX", StringComparison.OrdinalIgnoreCase);
     }
 

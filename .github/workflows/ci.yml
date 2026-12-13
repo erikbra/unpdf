@@ -86,6 +86,7 @@ jobs:
           install --with-deps chromium
       - name: Test
         env:
+          UNPDF_REQUIRE_PROCESS_OVERPRINT: "1"
           UNPDF_WASM_PUBLISHED_ROOT: ${{ github.workspace }}/artifacts/wasm-publish/wwwroot
         run: dotnet test Unpdf.slnx --configuration Release --no-build --nologo
       - name: Test deterministic browser-wasm conversion

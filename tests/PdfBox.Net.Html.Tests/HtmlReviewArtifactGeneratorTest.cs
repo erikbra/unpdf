@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.Playwright;
 using PdfBox.Net.COS;
@@ -6,6 +5,7 @@ using PdfBox.Net.ConversionQuality;
 using PdfBox.Net.Html;
 using PdfBox.Net.Layout;
 using PdfBox.Net.PDModel;
+using PdfBox.Net.PDModel.Font;
 
 namespace PdfBox.Net.Html.Tests;
 
@@ -1170,10 +1170,8 @@ public sealed class HtmlReviewArtifactGeneratorTest
     {
         using TempDirectory tempDirectory = new();
         string sourcePdf = Path.Combine(tempDirectory.Path, "source.pdf");
-        using (PDDocument document = new())
+        using (PDDocument document = CreateTextDocument("Page one", "Page two"))
         {
-            document.AddPage(new PDPage());
-            document.AddPage(new PDPage());
             document.Save(sourcePdf);
         }
 
@@ -1222,10 +1220,8 @@ public sealed class HtmlReviewArtifactGeneratorTest
     {
         using TempDirectory tempDirectory = new();
         string sourcePdf = Path.Combine(tempDirectory.Path, "source.pdf");
-        using (PDDocument document = new())
+        using (PDDocument document = CreateTextDocument("Page one", "Page two"))
         {
-            document.AddPage(new PDPage());
-            document.AddPage(new PDPage());
             document.Save(sourcePdf);
         }
 
@@ -1424,22 +1420,42 @@ public sealed class HtmlReviewArtifactGeneratorTest
         Assert.True(int.Parse(await page.Locator("[data-splitter]").GetAttributeAsync("aria-valuenow") ?? "0") > 50);
     }
 
-    private static PDDocument CreateTextDocument(string text = "Review artifact sample")
+    private static PDDocument CreateTextDocument(string text = "Review artifact sample", params string[] additionalPages)
     {
         PDDocument document = new();
+        foreach (string pageText in additionalPages.Prepend(text))
+        {
+            PDPage page = AddReviewPage(document);
+            using (PDPageContentStream content = new(document, page))
+            {
+                content.BeginText();
+                content.SetFont(new PDType1Font(PDType1Font.FontName.HELVETICA), 12);
+                content.NewLineAtOffset(72, 700);
+                string remaining = pageText;
+                // Poppler ignores words outside the page bounds.
+                while (remaining.Length > 65)
+                {
+                    int split = remaining.LastIndexOf(' ', 65);
+                    if (split < 1) break;
+                    content.ShowText(remaining[..split]);
+                    content.NewLineAtOffset(0, -16);
+                    remaining = remaining[(split + 1)..];
+                }
+                content.ShowText(remaining);
+                content.EndText();
+            }
+        }
+        return document;
+    }
+
+    private static PDPage AddReviewPage(PDDocument document)
+    {
         PDPage page = new();
         document.AddPage(page);
-
-        COSDictionary pageDictionary = (COSDictionary)page.GetCOSObject();
-        pageDictionary.SetItem(COSName.RESOURCES, CreateDefaultResourcesDictionary());
-        pageDictionary.SetItem(COSName.CONTENTS, CreateContentStream($"""
-            BT
-            /F1 12 Tf
-            72 700 Td
-            ({text}) Tj
-            ET
-            """));
-        return document;
+        // Poppler requires indirect page tree children. Leave room for the
+        // document's own objects and for one content stream per page.
+        page.GetCOSObject().SetKey(new COSObjectKey(10 + document.GetNumberOfPages(), 0));
+        return page;
     }
 
     private static PDDocument CreateBlueRectangleDocument(int pageCount, bool tinyLastPage = false)
@@ -1447,8 +1463,7 @@ public sealed class HtmlReviewArtifactGeneratorTest
         PDDocument document = new();
         for (int pageIndex = 0; pageIndex < pageCount; pageIndex++)
         {
-            PDPage page = new();
-            document.AddPage(page);
+            PDPage page = AddReviewPage(document);
             using PDPageContentStream content = new(document, page);
             content.SetNonStrokingColor(0f, 0f, 1f);
             bool tiny = tinyLastPage && pageIndex == pageCount - 1;
@@ -1505,30 +1520,6 @@ public sealed class HtmlReviewArtifactGeneratorTest
         }
 
         return new PdfLayoutDocument(pages, []);
-    }
-
-    private static COSStream CreateContentStream(string contentStream)
-    {
-        COSStream stream = new();
-        using Stream output = stream.CreateOutputStream();
-        byte[] bytes = Encoding.Latin1.GetBytes(contentStream);
-        output.Write(bytes, 0, bytes.Length);
-        return stream;
-    }
-
-    private static COSDictionary CreateDefaultResourcesDictionary()
-    {
-        COSDictionary fontDictionary = new();
-        fontDictionary.SetItem(COSName.TYPE, COSName.GetPDFName("Font"));
-        fontDictionary.SetItem(COSName.GetPDFName("Subtype"), COSName.GetPDFName("Type1"));
-        fontDictionary.SetItem(COSName.GetPDFName("BaseFont"), COSName.GetPDFName("Helvetica"));
-
-        COSDictionary fonts = new();
-        fonts.SetItem(COSName.GetPDFName("F1"), fontDictionary);
-
-        COSDictionary resources = new();
-        resources.SetItem(COSName.GetPDFName("Font"), fonts);
-        return resources;
     }
 
     private sealed class TempDirectory : IDisposable

@@ -107,7 +107,8 @@ public static class HtmlReviewArtifactGenerator
                 {
                     IncludeImageAssets = true,
                     IncludeFontAssets = true,
-                    IncludeTransparencyGroupFallbacks = true
+                    IncludeTransparencyGroupFallbacks = true,
+                    IncludeProcessOverprintFallbacks = RenderingBackend.Current is SkiaRenderingBackend
                 });
                 ValidateExpectations(example, layout);
                 continuousSemanticHtml = PdfHtmlConverter.Convert(layout, new PdfHtmlOptions
