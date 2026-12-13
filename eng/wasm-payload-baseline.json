@@ -1,7 +1,7 @@
 {
   "assets": {
     "HarfBuzzSharp.wasm": {
-      "brotliBytes": 11235,
+      "brotliBytes": 11154,
       "rawBytes": 28949
     },
     "JBig2Decoder.NETStandard.wasm": {
@@ -65,143 +65,147 @@
       "rawBytes": 48405
     },
     "PdfBox.Net.FontBox.wasm": {
-      "brotliBytes": 144492,
-      "rawBytes": 514837
+      "brotliBytes": 710666,
+      "rawBytes": 3901721
     },
     "PdfBox.Net.Html.Wasm.wasm": {
-      "brotliBytes": 15975,
+      "brotliBytes": 15983,
       "rawBytes": 41237
     },
     "PdfBox.Net.Html.wasm": {
-      "brotliBytes": 177444,
+      "brotliBytes": 176924,
       "rawBytes": 795413
     },
     "PdfBox.Net.IO.wasm": {
-      "brotliBytes": 15706,
-      "rawBytes": 39189
+      "brotliBytes": 15986,
+      "rawBytes": 39701
     },
     "PdfBox.Net.Layout.wasm": {
-      "brotliBytes": 199778,
-      "rawBytes": 658197
+      "brotliBytes": 199914,
+      "rawBytes": 658709
     },
     "PdfBox.Net.SkiaSharp.wasm": {
-      "brotliBytes": 41947,
-      "rawBytes": 106261
+      "brotliBytes": 52459,
+      "rawBytes": 129813
     },
     "PdfBox.Net.wasm": {
-      "brotliBytes": 419590,
-      "rawBytes": 1830677
+      "brotliBytes": 622348,
+      "rawBytes": 2318105
     },
     "SkiaSharp.wasm": {
-      "brotliBytes": 29876,
-      "rawBytes": 83221
+      "brotliBytes": 31046,
+      "rawBytes": 86805
     },
     "System.Collections.Concurrent.wasm": {
-      "brotliBytes": 11806,
+      "brotliBytes": 11876,
       "rawBytes": 28949
     },
     "System.Collections.Immutable.wasm": {
-      "brotliBytes": 20756,
+      "brotliBytes": 20828,
       "rawBytes": 55573
     },
     "System.Collections.NonGeneric.wasm": {
-      "brotliBytes": 4369,
+      "brotliBytes": 4375,
       "rawBytes": 11541
     },
     "System.Collections.wasm": {
-      "brotliBytes": 20673,
+      "brotliBytes": 20659,
       "rawBytes": 56085
     },
     "System.ComponentModel.wasm": {
-      "brotliBytes": 1716,
+      "brotliBytes": 1701,
       "rawBytes": 4885
     },
     "System.Console.wasm": {
-      "brotliBytes": 6323,
+      "brotliBytes": 6325,
       "rawBytes": 15125
     },
     "System.Diagnostics.DiagnosticSource.wasm": {
-      "brotliBytes": 16763,
+      "brotliBytes": 16771,
       "rawBytes": 40213
     },
     "System.IO.Compression.wasm": {
-      "brotliBytes": 12018,
+      "brotliBytes": 12124,
       "rawBytes": 32021
     },
     "System.IO.MemoryMappedFiles.wasm": {
-      "brotliBytes": 10453,
+      "brotliBytes": 10507,
       "rawBytes": 25877
     },
     "System.IO.Pipelines.wasm": {
-      "brotliBytes": 2416,
+      "brotliBytes": 2362,
       "rawBytes": 5909
     },
     "System.Linq.wasm": {
-      "brotliBytes": 34330,
+      "brotliBytes": 34308,
       "rawBytes": 97045
     },
     "System.Memory.wasm": {
-      "brotliBytes": 6183,
+      "brotliBytes": 6193,
       "rawBytes": 14613
     },
     "System.Net.Http.wasm": {
-      "brotliBytes": 52781,
+      "brotliBytes": 52643,
       "rawBytes": 141589
     },
     "System.Net.Primitives.wasm": {
-      "brotliBytes": 2898,
+      "brotliBytes": 2851,
       "rawBytes": 7445
     },
     "System.Private.CoreLib.wasm": {
-      "brotliBytes": 570477,
-      "rawBytes": 1840405
+      "brotliBytes": 572780,
+      "rawBytes": 1844501
     },
     "System.Private.Uri.wasm": {
-      "brotliBytes": 27445,
+      "brotliBytes": 27463,
       "rawBytes": 67861
     },
     "System.Private.Xml.wasm": {
-      "brotliBytes": 114988,
-      "rawBytes": 445717
+      "brotliBytes": 115449,
+      "rawBytes": 446229
     },
     "System.Runtime.InteropServices.JavaScript.wasm": {
-      "brotliBytes": 16921,
+      "brotliBytes": 16934,
       "rawBytes": 43797
     },
     "System.Runtime.InteropServices.wasm": {
-      "brotliBytes": 2920,
+      "brotliBytes": 2947,
       "rawBytes": 8981
     },
+    "System.Runtime.Numerics.wasm": {
+      "brotliBytes": 25710,
+      "rawBytes": 74517
+    },
     "System.Runtime.wasm": {
-      "brotliBytes": 3426,
+      "brotliBytes": 3453,
       "rawBytes": 11541
     },
     "System.Security.Cryptography.wasm": {
-      "brotliBytes": 19500,
+      "brotliBytes": 19585,
       "rawBytes": 49429
     },
     "System.Text.Encoding.Extensions.wasm": {
-      "brotliBytes": 1688,
+      "brotliBytes": 1689,
       "rawBytes": 4885
     },
     "System.Text.Encodings.Web.wasm": {
-      "brotliBytes": 9924,
+      "brotliBytes": 9835,
       "rawBytes": 30485
     },
     "System.Text.Json.wasm": {
-      "brotliBytes": 125404,
+      "brotliBytes": 125487,
       "rawBytes": 374037
     },
     "System.Text.RegularExpressions.wasm": {
-      "brotliBytes": 101329,
+      "brotliBytes": 101168,
       "rawBytes": 259861
     },
     "System.Threading.wasm": {
-      "brotliBytes": 3729,
+      "brotliBytes": 3753,
       "rawBytes": 12053
     },
     "System.Xml.ReaderWriter.wasm": {
-      "brotliBytes": 1778,
+      "brotliBytes": 1764,
       "rawBytes": 5397
     },
     "Unicode.Bidi.wasm": {
@@ -213,20 +217,20 @@
       "rawBytes": 60682
     },
     "dotnet.js": {
-      "brotliBytes": 14300,
-      "rawBytes": 53840
+      "brotliBytes": 14361,
+      "rawBytes": 54073
     },
     "dotnet.native.js": {
-      "brotliBytes": 43173,
-      "rawBytes": 219350
+      "brotliBytes": 43154,
+      "rawBytes": 219338
     },
     "dotnet.native.wasm": {
-      "brotliBytes": 2022670,
-      "rawBytes": 7039314
+      "brotliBytes": 2072441,
+      "rawBytes": 7219969
     },
     "dotnet.runtime.js": {
-      "brotliBytes": 47864,
-      "rawBytes": 198480
+      "brotliBytes": 47676,
+      "rawBytes": 198031
     },
     "icudt_CJK.dat": {
       "brotliBytes": 248840,
@@ -248,7 +252,7 @@
   },
   "schemaVersion": 1,
   "totals": {
-    "brotliBytes": 5325385,
-    "rawBytes": 18843046
+    "brotliBytes": 6183973,
+    "rawBytes": 23005070
   }
 }
